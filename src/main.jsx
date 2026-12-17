@@ -52,7 +52,18 @@ function App() {
     [thought, F] = useState(""),
     [mission, N] = useState(null),
     [history, J] = useState([]),
-    [notice, Z] = useState("");
+    [notice, Z] = useState(""), [accusations, setAccusations] = useState([]), [target, setTarget] = useState(""), [guess, setGuess] = useState("");
+  const [roster,setRoster]=useState([]), [online,setOnline]=useState([]), [eligible,setEligible]=useState([]);
+  const joined=members.some(x=>x.user_id===session?.user.id);
+  useEffect(()=>{
+    if(!session || !sb) {setOnline([]);setRoster([]);return;}
+    let alive=true;
+    sb.from("profiles").select("id,display_name").eq("is_member",true).then(({data})=>{if(alive)setRoster(data||[]);});
+    const ch=sb.channel("four-tigers-presence",{config:{presence:{key:session.user.id}}});
+    ch.on("presence",{event:"sync"},()=>{if(alive)setOnline(Object.keys(ch.presenceState()));}).subscribe(status=>{if(status==="SUBSCRIBED")ch.track({online:true});});
+    const timer=setInterval(()=>refresh(),4000);
+    return ()=>{alive=false;clearInterval(timer);sb.removeChannel(ch);};
+  },[session?.user.id]);
   useEffect(() => {
     if (!sb) return;
     sb.auth.getSession().then(({ data }) => S(data.session));
@@ -98,6 +109,10 @@ function App() {
           .order("slot"),
       ]);
       Q(mem || []);
+      const {data: candidates}=await sb.rpc("active_mission_players",{p_meeting:m.id});
+      setEligible((candidates||[]).map(x=>x.user_id));
+      const {data: ac} = await sb.from("accusations").select("*,secret_missions!inner(meeting_id)").eq("secret_missions.meeting_id",m.id).eq("target_id",session.user.id).eq("status","pending");
+      setAccusations(ac || []);
       N((mis || []).find((x) => x.status === "active") || null);
       const ids = (used || []).map((x) => x.topic_id);
       let { data: t } = await sb
@@ -110,7 +125,7 @@ function App() {
         )
         .limit(240);
       U(t || []);
-    }
+    } else { Q([]); N(null); setAccusations([]); setEligible([]); }
     let { data: h } = await sb
       .from("meetings")
       .select("*,meeting_members(id),meeting_topics(id)")
@@ -153,6 +168,7 @@ function App() {
         },
         refresh,
       )
+      .on("postgres_changes", {event:"*",schema:"public",table:"accusations"}, refresh)
       .subscribe();
     return () => sb.removeChannel(ch);
   }, [meeting?.id]);
@@ -184,6 +200,7 @@ function App() {
       M(data);
       await refresh();
     });
+  const join = () => act(async()=>{const {error}=await sb.rpc("join_meeting",{p_meeting:meeting.id});if(error)throw error;await refresh();});
   const roll = () =>
     act(async () => {
       if (!topics.length)
@@ -323,7 +340,7 @@ function App() {
           </h1>
           <div className="hero-bottom">
             <span>
-              <Users size={15} /> {members.length || 4} участника
+              <Users size={15} /> {members.length} / {roster.length} участников
             </span>
             {!meeting ? (
               <button className="primary" onClick={start}>
@@ -335,6 +352,10 @@ function App() {
               </span>
             )}
           </div>
+        </section>
+        <section className="game participants"><div className="section-head"><h2>Участники вечера</h2><span>{roster.filter(p=>online.includes(p.id)).length} онлайн</span></div>
+          {roster.map(p=><article className="row" key={p.id}><span className="round">🐯</span><div><b>{p.display_name}</b><small>{members.some(m=>m.user_id===p.id)?"Участвует":"Не присоединился"}</small></div><strong className={online.includes(p.id)?"presence-online":"presence-offline"}>● {online.includes(p.id)?"Онлайн":"Офлайн"}</strong></article>)}
+          {meeting && !joined && <button className="primary full" disabled={loading} onClick={join}>Присоединиться к вечеру</button>}
         </section>
         <nav className="tabs">
           {[
@@ -413,7 +434,7 @@ function App() {
                 </p>
                 <button
                   className="primary"
-                  disabled={!meeting || loading}
+                  disabled={!meeting || !joined || loading}
                   onClick={roll}
                 >
                   <Shuffle size={16} /> Крутить рулетку
@@ -422,6 +443,7 @@ function App() {
             )}
           </section>
         )}
+        {meeting && accusations.map(a=><div className="mission-card" key={a.id}><h3>Тебя подозревают!</h3><p>{members.find(x=>x.user_id===a.accuser_id)?.profiles?.display_name}: {a.guess_text || "Подозрение без описания"}</p>{[true,false].map(correct=><button key={String(correct)} className="primary" onClick={()=>act(async()=>{const {error}=await sb.rpc("answer_accusation",{p_id:a.id,p_correct:correct});if(error) throw error;await refresh();})}>{correct?"Угадал":"Не угадал"}</button>)}</div>)}
         {tab === "missions" && (
           <section className="game">
             <div className="section-head">
@@ -431,11 +453,18 @@ function App() {
               </div>
               <Shield className="olive" />
             </div>
+            {meeting && joined && <div className="mission-card">
+              <h3>Подозрение</h3>
+              <p>Попытки: {members.find(x=>x.user_id===session.user.id)?.accusation_attempts ?? 3}/3</p>
+              <select value={target} onChange={e=>setTarget(e.target.value)}><option value="">Выбери участника</option>{members.filter(x=>x.user_id && x.user_id!==session.user.id && eligible.includes(x.user_id)).map(x=><option key={x.user_id} value={x.user_id}>{x.profiles?.display_name || x.user_id}</option>)}</select>
+              <textarea maxLength={500} value={guess} onChange={e=>setGuess(e.target.value)} placeholder="Какую миссию он выполняет?" />
+              <button className="primary" disabled={!eligible.includes(target) || !guess.trim() || members.find(x=>x.user_id===session.user.id)?.accusation_attempts===0} onClick={()=>act(async()=>{const {error}=await sb.rpc("submit_accusation",{p_target:target,p_guess:guess}); if(error) throw error; setGuess("");setTarget("");toast("Подозрение отправлено");await refresh();})}>Отправить подозрение</button>
+            </div>}
             {!meeting ? (
               <div className="empty">
                 Начните вечер, чтобы раздать секретные задания.
               </div>
-            ) : mission ? (
+            ) : !joined ? (<div className="empty">Присоединитесь к вечеру, чтобы играть.</div>) : mission ? (
               <div className="mission-card">
                 <span className="tag">МИССИЯ {mission.slot} ИЗ 3</span>
                 <Eye size={20} />
@@ -471,21 +500,6 @@ function App() {
                   }
                 >
                   Заменить (1 раз за вечер) <RefreshCw size={14} />
-                </button>
-                <button
-                  className="textbtn"
-                  onClick={() =>
-                    act(async () => {
-                      let { data, error } = await sb.rpc(
-                        "accuse_random_member",
-                      );
-                      if (error) throw error;
-                      toast(data?.message || "Обвинение отправлено");
-                      await refresh();
-                    })
-                  }
-                >
-                  Подозреваю участника <Shield size={14} />
                 </button>
               </div>
             ) : (
@@ -550,7 +564,7 @@ function App() {
                   <b>{m.profiles?.display_name || "Участник"}</b>
                   <small>Рейтинг клуба</small>
                 </div>
-                <strong>— очков</strong>
+                <strong>{m.points ?? 0} очков</strong>
               </article>
             ))}
           </section>
