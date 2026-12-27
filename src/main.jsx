@@ -3,12 +3,9 @@ import { createRoot } from "react-dom/client";
 import { createClient } from "@supabase/supabase-js";
 import {
   Asterisk,
-  BookOpen,
-  Clock3,
   Flame,
   History,
   LogOut,
-  Plus,
   RefreshCw,
   Shield,
   Shuffle,
@@ -23,16 +20,6 @@ import "./style.css";
 const url = import.meta.env.VITE_SUPABASE_URL,
   key = import.meta.env.VITE_SUPABASE_ANON_KEY,
   sb = url && key ? createClient(url, key) : null;
-const cats = [
-  "Этика и философия",
-  "Абсурд и юмор",
-  "Личные вопросы",
-  "Экономика и бизнес",
-  "Эмиграция и страны",
-  "Психология и отношения",
-  "Общество и политика",
-  "Наука и исследования",
-];
 function App() {
   const [session, S] = useState(null),
     [profile, P] = useState(null),
@@ -45,8 +32,6 @@ function App() {
     [members, Q] = useState([]),
     [topics, U] = useState([]),
     [topic, H] = useState(null),
-    [seconds, D] = useState(0),
-    [running, R] = useState(false),
     [rating, G] = useState(0),
     [thought, F] = useState(""),
     [mission, N] = useState(null),
@@ -87,7 +72,7 @@ function App() {
   useEffect(() => {
     requestSeq.current++;
     currentMeeting.current=null;
-    M(null); Q([]); N(null); U([]); J([]); P(null); H(null); R(false);
+    M(null); Q([]); N(null); U([]); J([]); P(null); H(null);
     setMyMissions([]); setAccusations([]); setOutgoing([]); setEligible([]);
     setTarget(""); setGuess(""); setConfirmEnd(false); setReview([]); setRanking([]); setReady(false); setSyncError("");
     if (!userId || !sb) return;
@@ -146,11 +131,11 @@ function App() {
       const h=rawHistory.map(x=>({...x,meeting_members:withNames(x.meeting_members||[])}));
       if(!stillCurrent())return;
       if(currentMeeting.current && currentMeeting.current!==m?.id){
-        H(null); R(false); D(0); G(0); F(""); setConfirmEnd(false); setTarget("");setGuess("");
+        H(null); G(0); F(""); setConfirmEnd(false); setTarget("");setGuess("");
         if(!m)T("archive");
       }
       if(m?.status==="review"){
-        H(null);R(false);setConfirmEnd(false);setTarget("");setGuess("");
+        H(null);setConfirmEnd(false);setTarget("");setGuess("");
       }
       currentMeeting.current=m?.id||null;
       setReview(rv||[]);setRanking(clubRanking||[]);
@@ -162,11 +147,6 @@ function App() {
       setSyncError(e.message||"Не удалось обновить игру");setReady(true);
     }}
   }
-  useEffect(() => {
-    if (!running) return;
-    const i = setInterval(() => D((x) => x + 1), 1000);
-    return () => clearInterval(i);
-  }, [running]);
   async function act(fn) {
     if(busy.current)return;busy.current=true;
     try {
@@ -193,7 +173,7 @@ function App() {
   const join = () => act(async()=>{const {error}=await sb.rpc("join_meeting",{p_meeting:meeting.id});if(error)throw error;await refresh();});
   const end=()=>act(async()=>{
     unwrap(await sb.rpc("begin_mission_review",{p_meeting:meeting.id}));
-    setConfirmEnd(false); H(null); R(false);
+    setConfirmEnd(false); H(null);
     await refresh();toast("Подведение итогов началось. Миссии раскрыты.");
   });
   const vote=(id,approved)=>act(async()=>{
@@ -209,13 +189,11 @@ function App() {
   const roll = () =>
     act(async () => {
       if (!topics.length)
-        throw Error("Темы закончились — добавьте новые в библиотеке.");
+        throw Error("На этот вечер больше нет доступных тем.");
       let t = topics[Math.floor(Math.random() * topics.length)];
       let { error } = await sb.rpc("draw_topic", { p_topic_id: t.id });
       if (error) throw error;
       H(t);
-      D(0);
-      R(false);
       G(0);
       F("");
       await refresh();
@@ -230,7 +208,7 @@ function App() {
         p_thought: thought.trim(),
       });
       if (error) throw error;
-      H(null); R(false);
+      H(null);
       await refresh();
       toast("Записано. Результаты откроются в итогах вечера.");
     });
@@ -370,7 +348,6 @@ function App() {
             ["missions", "Миссии"],
             ["archive", "Архив"],
             ["ranking", "Рейтинг"],
-            ["library", "Библиотека"],
           ].map(([k, l]) => (
             <button
               className={tab === k ? "selected" : ""}
@@ -394,21 +371,6 @@ function App() {
               <div className="topic-card">
                 <span className="tag">{topic.category}</span>
                 <h3>{topic.body}</h3>
-                <div className="timer">
-                  <Clock3 size={18} />
-                  <strong>
-                    {String(Math.floor(seconds / 60)).padStart(2, "0")}:
-                    {String(seconds % 60).padStart(2, "0")}
-                  </strong>
-                </div>
-                <div className="actions">
-                  <button className="secondary" onClick={() => R(!running)}>
-                    {running ? "Пауза" : "Старт таймера"}
-                  </button>
-                  <button className="secondary" onClick={() => D(seconds + 30)}>
-                    +30 сек
-                  </button>
-                </div>
                 <div className="feedback">
                   <label>
                     Оценка темы <span>{rating || "—"} / 10</span>
@@ -567,7 +529,6 @@ function App() {
             ))}
           </section>
         )}
-        {tab === "library" && <Library sb={sb} onToast={toast} />}
         </>}
         <footer>
           <span>✳</span>
@@ -619,104 +580,6 @@ function Heading({ icon, eyebrow, title }) {
       </div>
       <span className="olive">{icon}</span>
     </div>
-  );
-}
-function Library({ sb, onToast }) {
-  const [items, I] = useState([]),
-    [kind, K] = useState("topics"),
-    [cat, C] = useState("Этика и философия"),
-    [text, Q] = useState("");
-  useEffect(() => {
-    sb.from(kind)
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(25)
-      .then(({ data }) => I(data || []));
-  }, [kind]);
-  return (
-    <section className="game">
-      <Heading
-        icon={<BookOpen />}
-        eyebrow="05 / CLUB LIBRARY"
-        title="Библиотека"
-      />
-      <div className="switch">
-        <button
-          className={kind === "topics" ? "active" : ""}
-          onClick={() => K("topics")}
-        >
-          Темы
-        </button>
-        <button
-          className={kind === "missions" ? "active" : ""}
-          onClick={() => K("missions")}
-        >
-          Миссии
-        </button>
-      </div>
-      {kind === "topics" && (
-        <select value={cat} onChange={(e) => C(e.target.value)}>
-          {cats.map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </select>
-      )}
-      <div className="addline">
-        <input
-          value={text}
-          onChange={(e) => Q(e.target.value)}
-          placeholder={
-            kind === "topics"
-              ? "Добавить тему для обсуждения"
-              : "Добавить тайную миссию"
-          }
-        />
-        <button
-          className="primary"
-          onClick={async () => {
-            if (!text.trim()) return;
-            let row =
-              kind === "topics"
-                ? {
-                    body: text.trim(),
-                    category: cat,
-                    created_by: (await sb.auth.getUser()).data.user.id,
-                    custom: true,
-                  }
-                : {
-                    body: text.trim(),
-                    category: "Авторская",
-                    created_by: (await sb.auth.getUser()).data.user.id,
-                    custom: true,
-                  };
-            let { error } = await sb.from(kind).insert(row);
-            if (error) onToast(error.message);
-            else {
-              Q("");
-              let { data } = await sb
-                .from(kind)
-                .select("*")
-                .order("created_at", { ascending: false })
-                .limit(25);
-              I(data || []);
-              onToast("Добавлено в библиотеку");
-            }
-          }}
-        >
-          <Plus size={16} />
-        </button>
-      </div>
-      {items.map((x) => (
-        <article className="library-item" key={x.id}>
-          {kind === "topics" && <small>{x.category}</small>}
-          {x.body || x.text}
-        </article>
-      ))}
-      <p className="hint">
-        Предложенная база: 240 тем и 180 миссий. Ее наполнение запускается
-        скриптом после миграций.
-      </p>
-    </section>
   );
 }
 createRoot(document.getElementById("root")).render(<App />);
