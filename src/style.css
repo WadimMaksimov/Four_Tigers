@@ -52,3 +52,18 @@
 .review-card .error{color:#e6a294}
 .exposed-tag{color:var(--gold);border-color:var(--gold)}
 .stats-line{line-height:1.65;overflow-wrap:anywhere}
+/* Shared discussion: local preview, common progress and private responses. */
+.discussion-meta{display:flex;gap:12px;flex-wrap:wrap;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted)}
+.discussion-actions button{flex:1;min-height:44px}
+.preview-topic>.muted{text-align:center;margin-top:16px;line-height:1.6}
+.rating-scale{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px}
+.rating-scale button{background:#22231d;border:1px solid var(--line);border-radius:5px;min-height:40px;font-size:13px;font-weight:600;padding:4px}
+.rating-scale button.selected{background:var(--olive);color:#11120f;border-color:var(--olive)}
+.discussion-wait{display:flex;gap:12px;align-items:flex-start;margin-top:20px;padding:16px;border:1px solid var(--line);border-radius:8px;color:var(--olive)}
+.discussion-wait svg{flex-shrink:0}.discussion-wait p{font-size:13px;color:var(--muted);line-height:1.5;margin:6px 0 0}
+.discussion-results{display:grid;gap:12px;margin:20px 0;overflow-wrap:anywhere}
+.discussion-result{border:1px solid var(--line);border-radius:8px;padding:16px;background:var(--panel)}
+.discussion-result h3{font-size:17px;line-height:1.5;margin:7px 0 12px}
+.answer-row{border-top:1px solid var(--line);padding:12px 0 0;margin-top:12px;font-size:13px}
+.answer-row>div{display:flex;justify-content:space-between;gap:8px}.answer-row strong{color:var(--olive)}.answer-row p{margin:8px 0;line-height:1.5;white-space:pre-wrap}
+@media(max-width:600px){.rating-scale{grid-template-columns:repeat(5,minmax(0,1fr))}}

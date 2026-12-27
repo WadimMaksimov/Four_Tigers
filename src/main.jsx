@@ -31,7 +31,8 @@ function App() {
     [meeting, M] = useState(null),
     [members, Q] = useState([]),
     [topics, U] = useState([]),
-    [topic, H] = useState(null),
+    [preview, H] = useState(null),
+    [discussion,setDiscussion]=useState(null),
     [rating, G] = useState(0),
     [thought, F] = useState(""),
     [mission, N] = useState(null),
@@ -50,9 +51,17 @@ function App() {
   const currentSuspected=incoming.some(a=>a.mission_id===mission?.id);
   const replaced=myMissions.some(m=>m.replacements>0);
   const available=members.filter(x=>x.user_id!==userId && eligible.includes(x.user_id));
-  const requestSeq=useRef(0), activeUser=useRef(userId), busy=useRef(false), currentMeeting=useRef(null);
+  const requestSeq=useRef(0), activeUser=useRef(userId), busy=useRef(false), currentMeeting=useRef(null), currentDiscussion=useRef(null);
   activeUser.current=userId;
   const unwrap=({data,error})=>{if(error)throw error;return data;};
+  function updateDiscussion(next){
+    const id=next?.id||null;
+    if(currentDiscussion.current!==id){
+      currentDiscussion.current=id; H(null); G(0); F("");
+      if(id){T("roulette");setConfirmEnd(false);}
+    }
+    setDiscussion(next||null);
+  }
   useEffect(()=>{
     if(!userId || !sb) {setOnline([]);setRoster([]);return;}
     let alive=true;
@@ -71,7 +80,7 @@ function App() {
   }, []);
   useEffect(() => {
     requestSeq.current++;
-    currentMeeting.current=null;
+    currentMeeting.current=null; currentDiscussion.current=null; setDiscussion(null); G(0); F("");
     M(null); Q([]); N(null); U([]); J([]); P(null); H(null);
     setMyMissions([]); setAccusations([]); setOutgoing([]); setEligible([]);
     setTarget(""); setGuess(""); setConfirmEnd(false); setReview([]); setRanking([]); setReady(false); setSyncError("");
@@ -100,7 +109,7 @@ function App() {
     const stillCurrent=()=>seq===requestSeq.current && activeUser.current===userId;
     try{
       const m=unwrap(await sb.from("meetings").select("*").in("status",["active","review"]).order("created_at",{ascending:false}).limit(1).maybeSingle());
-      let mem=[], mis=[], candidates=[], ac=[], sent=[], t=[], rv=[];
+      let mem=[], mis=[], candidates=[], ac=[], sent=[], t=[], rv=[], d=null;
       const profiles=unwrap(await sb.from("profiles").select("id,display_name"));
       const names=new Map(profiles.map(p=>[p.id,p.display_name]));
       const withNames=rows=>rows.map(x=>({...x,profiles:{display_name:names.get(x.user_id)||x.guest_name||"Участник"}}));
@@ -116,9 +125,13 @@ function App() {
           sb.from("accusations").select("*").eq("meeting_id",m.id).eq("accuser_id",userId).order("created_at",{ascending:false}).limit(10)
         ])).map(unwrap);
         if(mem.some(x=>x.user_id===userId)){
-          const used=unwrap(await sb.from("meeting_topics").select("topic_id").eq("meeting_id",m.id));
+          const [used,state]=(await Promise.all([
+            sb.from("meeting_topics").select("topic_id").eq("meeting_id",m.id).is("cancelled_at",null),
+            sb.rpc("get_discussion_state",{p_meeting:m.id})
+          ])).map(unwrap);
+          d=state;
           const ids=used.map(x=>x.topic_id);
-          let query=sb.from("topics").select("*").eq("active",true).limit(240);
+          let query=sb.from("topics").select("*").eq("active",true).limit(1000);
           if(ids.length)query=query.not("id","in","("+ids.join(",")+")");
           t=unwrap(await query);
         }
@@ -138,12 +151,14 @@ function App() {
         H(null);setConfirmEnd(false);setTarget("");setGuess("");
       }
       currentMeeting.current=m?.id||null;
+      updateDiscussion(d);
+      if(!d)H(prev=>prev&&t.some(x=>x.id===prev.id)?prev:null);
       setReview(rv||[]);setRanking(clubRanking||[]);
       M(m);Q(mem||[]);N(mis.find(x=>x.status==="active")||null);setMyMissions(mis);
       setEligible(candidates.map(x=>x.user_id));setAccusations(ac);setOutgoing(sent);U(t);J(h);
       setSyncError("");setReady(true);
     }catch(e){if(stillCurrent()){
-      if(e.message==="Итоги пока недоступны или уже закрыты"){setReview([]);M(null);T("archive");}
+      if(e.message==="Итоги пока недоступны или уже закрыты"){setReview([]);M(null);updateDiscussion(null);T("archive");}
       setSyncError(e.message||"Не удалось обновить игру");setReady(true);
     }}
   }
@@ -186,32 +201,35 @@ function App() {
     setReview([]);M(null);T("archive");
     await refresh();toast("Вечер завершён. Баллы начислены.");
   });
-  const roll = () =>
-    act(async () => {
-      if (!topics.length)
-        throw Error("На этот вечер больше нет доступных тем.");
-      let t = topics[Math.floor(Math.random() * topics.length)];
-      let { error } = await sb.rpc("draw_topic", { p_topic_id: t.id });
-      if (error) throw error;
-      H(t);
-      G(0);
-      F("");
-      await refresh();
-    });
-  const saveFeedback = () =>
-    act(async () => {
-      if (rating < 1 || thought.trim().length < 2)
-        throw Error("Поставьте оценку и запишите мысль.");
-      let { error } = await sb.rpc("submit_topic_feedback", {
-        p_topic_id: topic.id,
-        p_rating: rating,
-        p_thought: thought.trim(),
-      });
-      if (error) throw error;
-      H(null);
-      await refresh();
-      toast("Записано. Результаты откроются в итогах вечера.");
-    });
+  const roll = () => {
+    if(!joined||!meeting||discussion||loading||syncError)return;
+    if(!topics.length){X("На этот вечер больше нет доступных тем.");return;}
+    X("");
+    const alternatives=topics.filter(t=>t.id!==preview?.id);
+    const pool=alternatives.length?alternatives:topics;
+    H(pool[Math.floor(Math.random()*pool.length)]);
+  };
+  const chooseTopic=()=>act(async()=>{
+    if(!preview||!meeting||discussion)return;
+    const selected=preview;
+    const result=unwrap(await sb.rpc("choose_discussion",{p_meeting:meeting.id,p_topic_id:selected.id}));
+    requestSeq.current++;
+    H(null);updateDiscussion(result);
+    await refresh();
+    toast(result.topic_id===selected.id?"Тема выбрана для всех":"Другой участник уже выбрал тему");
+  });
+  const saveFeedback=()=>act(async()=>{
+    if(!discussion||discussion.my_submitted||!meeting)return;
+    if(rating<1||!thought.trim())throw Error("Поставьте оценку и запишите мысль.");
+    const ended=unwrap(await sb.rpc("submit_discussion_feedback",{
+      p_meeting:meeting.id,p_discussion:discussion.id,p_rating:rating,p_thought:thought.trim()
+    }));
+    requestSeq.current++;
+    if(ended)updateDiscussion(null);
+    else setDiscussion(prev=>prev?.id===discussion.id?{...prev,my_submitted:true,submitted:Math.min(prev.required,prev.submitted+1),waiting_for:(prev.waiting_for||[]).filter(name=>name!==profile?.display_name)}:prev);
+    await refresh();
+    toast(ended?"Обсуждение завершено. Рулетка снова доступна!":"Ответ записан. Ожидаем остальных участников.");
+  });
   const assign = () =>
     act(async () => {
       let { error } = await sb.rpc("deal_next_mission");
@@ -331,7 +349,7 @@ function App() {
                 <Play size={15} /> Начать вечер
               </button>
             ) : (
-              reviewing ? <span className="code">Голосование</span> : joined ? <button className="secondary end-button" disabled={loading} onClick={()=>setConfirmEnd(true)}>Подвести итоги</button> : <span className="code">Ожидает подключения</span>
+              reviewing ? <span className="code">Голосование</span> : joined ? <button className="secondary end-button" disabled={loading||!!discussion} title={discussion?"Сначала завершите обсуждение":undefined} onClick={()=>setConfirmEnd(true)}>Подвести итоги</button> : <span className="code">Ожидает подключения</span>
             )}
           </div>
         </section>
@@ -341,7 +359,7 @@ function App() {
           {meeting && !reviewing && !joined && <button className="primary full" disabled={loading} onClick={join}>Присоединиться к вечеру</button>}
         </section>
         {meeting && !reviewing && incoming.map(a=><section className="mission-card accusation-notice" key={a.id} role="alert"><span className="tag">ПОДОЗРЕНИЕ</span><h3>Тебя подозревают!</h3><p>{members.find(x=>x.user_id===a.accuser_id)?.profiles?.display_name || "Участник"} считает, что твоя миссия:</p><blockquote>{a.guess_text}</blockquote><p>Твоя миссия: {mission?.id===a.mission_id?mission.mission_text:"Загружается..."}</p><div className="actions">{[true,false].map(correct=><button key={String(correct)} className={correct?"primary":"secondary"} disabled={loading} onClick={()=>act(async()=>{unwrap(await sb.rpc("answer_accusation",{p_id:a.id,p_correct:correct}));await refresh();toast(correct?"Миссия раскрыта. Следующее задание доступно, если осталось.":"Подозрение отклонено. Продолжай миссию.");})}>{correct?"Угадал":"Не угадал"}</button>)}</div></section>)}
-        {reviewing ? (joined ? <MissionReview missions={review} userId={userId} loading={loading||!!syncError} vote={vote} finish={finishReview}/> : <section className="game"><div className="empty">Подведение итогов уже началось. Голосуют только присоединившиеся к этому вечеру участники.</div></section>) : <>
+        {reviewing ? (joined ? <><MissionReview missions={review} userId={userId} loading={loading||!!syncError} vote={vote} finish={finishReview}/><DiscussionResults meetingId={meeting.id} autoOpen/></> : <section className="game"><div className="empty">Подведение итогов уже началось. Голосуют только присоединившиеся к этому вечеру участники.</div></section>) : <>
         <nav className="tabs">
           {[
             ["roulette", "Рулетка"],
@@ -367,47 +385,42 @@ function App() {
               </div>
               <Asterisk className="olive" />
             </div>
-            {topic ? (
-              <div className="topic-card">
-                <span className="tag">{topic.category}</span>
-                <h3>{topic.body}</h3>
-                <div className="feedback">
-                  <label>
-                    Оценка темы <span>{rating || "—"} / 10</span>
-                  </label>
-                  <input
-                    type="range"
-                    min="1"
-                    max="10"
-                    value={rating || 1}
-                    onChange={(e) => G(+e.target.value)}
-                  />
-                  <label>Самая интересная мысль</label>
-                  <textarea
-                    value={thought}
-                    onChange={(e) => F(e.target.value)}
-                    placeholder="Запишите мысль, к которой захочется вернуться…"
-                  />
-                  <button className="primary full" onClick={saveFeedback}>
-                    Сохранить и завершить <Check size={16} />
-                  </button>
+            {discussion ? (
+              <div className="topic-card shared-topic">
+                <div className="discussion-meta"><span className="tag">Общее обсуждение</span><span>{discussion.category}</span></div>
+                <h3>{discussion.body}</h3>
+                <div className="review-progress">
+                  <b>Ответили: {discussion.submitted} / {discussion.required}</b>
+                  <progress max={discussion.required||1} value={discussion.submitted}/>
+                  {!!discussion.waiting_for?.length&&<span>Ожидаем: {discussion.waiting_for.join(", ")}</span>}
                 </div>
+                {discussion.my_submitted?<div className="discussion-wait" role="status"><Check size={20}/><div><b>Ваш ответ сохранён</b><p>Рулетка откроется, когда ответят все. Оценки и мысли будут доступны при подведении итогов.</p></div></div>:
+                <div className="feedback">
+                  <label>Оценка темы <span>{rating||"—"} / 10</span></label>
+                  <div className="rating-scale" role="group" aria-label="Оценка темы от 1 до 10">
+                    {Array.from({length:10},(_,i)=>i+1).map(n=><button type="button" className={rating===n?"selected":""} aria-pressed={rating===n} key={n} disabled={loading} onClick={()=>G(n)}>{n}</button>)}
+                  </div>
+                  <label htmlFor="discussion-thought">Самая интересная мысль</label>
+                  <textarea id="discussion-thought" maxLength={3000} value={thought} onChange={e=>F(e.target.value)} placeholder="Запишите мысль, к которой захочется вернуться…" disabled={loading}/>
+                  <button className="primary full" disabled={loading||!!syncError||!rating||!thought.trim()} onClick={saveFeedback}>Завершить обсуждение <Check size={16}/></button>
+                  <p className="muted">Ваш ответ останется скрытым до итогов встречи.</p>
+                </div>}
+              </div>
+            ) : preview && joined ? (
+              <div className="topic-card preview-topic">
+                <div className="discussion-meta"><span className="tag">Видите только вы</span><span>{preview.category}</span></div>
+                <h3>{preview.body}</h3>
+                <div className="actions discussion-actions">
+                  <button className="primary" disabled={loading||!!syncError} onClick={chooseTopic}>Выбрать <Check size={16}/></button>
+                  <button className="secondary" disabled={loading||!!syncError} onClick={roll}>Пропустить <Shuffle size={16}/></button>
+                </div>
+                <p className="muted">Тема станет общей только после подтверждения. Пропускать можно сколько угодно.</p>
               </div>
             ) : (
               <div className="roulette-empty">
                 <div className="wheel">✳</div>
-                <p>
-                  {meeting
-                    ? "Случайная тема. Обсуждаем обязательно."
-                    : "Начните вечер, чтобы крутить рулетку"}
-                </p>
-                <button
-                  className="primary"
-                  disabled={!meeting || !joined || loading}
-                  onClick={roll}
-                >
-                  <Shuffle size={16} /> Крутить рулетку
-                </button>
+                <p>{!meeting?"Начните вечер, чтобы крутить рулетку":!joined?"Присоединитесь к вечеру, чтобы крутить рулетку":topics.length?"Попробуйте случайную тему. Выбирайте или пропускайте.":"Все доступные темы этого вечера уже обсуждались."}</p>
+                <button className="primary" disabled={!meeting||!joined||loading||!!syncError||!topics.length} onClick={roll}><Shuffle size={16}/> Крутить рулетку</button>
               </div>
             )}
           </section>
@@ -500,6 +513,7 @@ function App() {
                 <details className="archive-card" key={h.id} open={i===0?true:undefined}>
                   <summary>Вечер № {h.number} · {new Date(h.ended_at||h.created_at).toLocaleDateString("ru-RU")} · {h.meeting_members?.length||0} участников</summary>
                   {[...(h.meeting_members||[])].sort((a,b)=>b.points-a.points).map((m,idx)=><article className="row" key={m.id}><span className="round">{1+(h.meeting_members||[]).filter(x=>x.points>m.points).length}</span><div><b>{m.profiles?.display_name||"Участник"}</b>{m.review_stats_available?<Stats item={m}/>:<small>Старые правила · статистика недоступна</small>}</div><strong>{m.points} очков</strong></article>)}
+                  {h.meeting_members?.some(m=>m.user_id===userId)&&<DiscussionResults meetingId={h.id}/>}
                 </details>
               ))
             ) : (
@@ -543,6 +557,26 @@ function App() {
       {notice && <div className="toast">{notice}</div>}
     </div>
   );
+}
+function DiscussionResults({meetingId,autoOpen=false}){
+  const [open,setOpen]=useState(autoOpen),[items,setItems]=useState(null),[error,setError]=useState("");
+  useEffect(()=>{
+    if(!open||!meetingId)return;
+    let alive=true;
+    setItems(null);setError("");
+    sb.rpc("get_discussion_results",{p_meeting:meetingId}).then(({data,error})=>{
+      if(!alive)return;
+      if(error)setError(error.message);else setItems(data||[]);
+    });
+    return()=>{alive=false;};
+  },[open,meetingId]);
+  return <div className="discussion-results">
+    <button className="secondary full" onClick={()=>setOpen(v=>!v)} aria-expanded={open}>{open?"Скрыть результаты дискуссий":"Результаты дискуссий"}</button>
+    {open&&(error?<p className="error">{error}</p>:items===null?<p className="muted">Загрузка результатов…</p>:!items.length?<p className="muted">Нет обсуждённых тем.</p>:items.map(t=><article className="discussion-result" key={t.id}>
+      <small className="muted">{t.category}</small><h3>{t.body}</h3>
+      {t.answers.length?t.answers.map((a,i)=><div className="answer-row" key={i}><div><b>{a.name}</b><strong>{a.rating}/10</strong></div><p>{a.thought}</p></div>):<p className="muted">Ответы не были сохранены.</p>}
+    </article>))}
+  </div>;
 }
 function Stats({item}){
   return <small className="stats-line">Подтверждено: {item.confirmed_missions} · Провалено: {item.failed_missions} · Разоблачено: {item.exposed_missions} · Успешных разоблачений: {item.successful_accusations}</small>;
