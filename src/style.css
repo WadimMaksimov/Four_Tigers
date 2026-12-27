@@ -36,3 +36,19 @@
   .section-head h2{min-width:0;overflow-wrap:anywhere}
   .toast{max-width:calc(100vw - 24px);width:max-content}
 }
+.review-section{display:grid;gap:16px}
+.review-section .section-head{margin-bottom:0}
+.review-section>.muted{margin:0;line-height:1.6}
+.review-progress{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;padding:16px;border:1px solid var(--line);border-radius:8px;font-size:13px;color:var(--muted)}
+.review-progress b{color:var(--olive)}
+.review-progress progress{width:100%;height:8px;accent-color:var(--olive)}
+.review-card{max-width:none;width:100%;text-align:left;overflow-wrap:anywhere}
+.review-card-top{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:8px}
+.review-card h3{text-align:left;margin:16px 0;font-size:21px}
+.review-card p{margin:8px 0}
+.review-card .actions{justify-content:stretch;margin-top:14px}
+.review-card .actions button{flex:1;min-height:44px}
+.review-card .review-approved{color:#b8d69c;font-weight:600}
+.review-card .error{color:#e6a294}
+.exposed-tag{color:var(--gold);border-color:var(--gold)}
+.stats-line{line-height:1.65;overflow-wrap:anywhere}

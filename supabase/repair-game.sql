@@ -1,3 +1,4 @@
+-- LEGACY ONLY: do not run after 202612270004_mission_review.sql.
 -- Run only on Four Tigers. Supersedes the two earlier unapplied game updates.
 alter table public.accusations add column if not exists guess_text text;
 alter table public.accusations add column if not exists meeting_id uuid references public.meetings(id) on delete cascade;
