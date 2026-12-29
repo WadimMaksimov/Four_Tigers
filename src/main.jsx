@@ -3,6 +3,9 @@ import { createRoot } from "react-dom/client";
 import { createClient } from "@supabase/supabase-js";
 import {
   Asterisk,
+  BookOpen,
+  Plus,
+  Trash2,
   Flame,
   History,
   LogOut,
@@ -366,6 +369,7 @@ function App() {
             ["missions", "Миссии"],
             ["archive", "Архив"],
             ["ranking", "Рейтинг"],
+            ["library", "Библиотека"],
           ].map(([k, l]) => (
             <button
               className={tab === k ? "selected" : ""}
@@ -543,6 +547,7 @@ function App() {
             ))}
           </section>
         )}
+        {tab==="library" && <CustomTopicLibrary userId={userId} onChanged={refresh} onToast={toast}/>}
         </>}
         <footer>
           <span>✳</span>
@@ -557,6 +562,64 @@ function App() {
       {notice && <div className="toast">{notice}</div>}
     </div>
   );
+}
+function CustomTopicLibrary({userId,onChanged,onToast}){
+  const [items,setItems]=useState([]),[draft,setDraft]=useState(""),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[error,setError]=useState(""),[confirm,setConfirm]=useState(null);
+  const mounted=useRef(false),seq=useRef(0),working=useRef(false);
+  async function load(){
+    const token=++seq.current;
+    try{
+      const {data,error}=await sb.rpc("list_custom_topics");
+      if(error)throw error;
+      if(mounted.current&&seq.current===token){setItems(data||[]);setError("");}
+    }catch(e){if(mounted.current&&seq.current===token)setError(e.message||"Не удалось загрузить библиотеку");}
+    finally{if(mounted.current&&seq.current===token)setLoading(false);}
+  }
+  useEffect(()=>{
+    mounted.current=true;setLoading(true);load();
+    const timer=setInterval(()=>{if(!working.current)load();},3500);
+    const onVisible=()=>{if(document.visibilityState==="visible"&&!working.current)load();};
+    document.addEventListener("visibilitychange",onVisible);
+    return()=>{mounted.current=false;seq.current++;clearInterval(timer);document.removeEventListener("visibilitychange",onVisible);};
+  },[userId]);
+  async function change(fn,success){
+    if(working.current)return;
+    working.current=true;setSaving(true);setError("");
+    try{await fn();if(mounted.current)await load();await onChanged();onToast(success);}
+    catch(e){if(mounted.current)setError(e.message||"Не удалось сохранить изменение");}
+    finally{working.current=false;if(mounted.current)setSaving(false);}
+  }
+  const add=()=>change(async()=>{
+    const body=draft.trim();
+    if(body.length<3||body.length>1000)throw Error("Введите тему от 3 до 1000 символов");
+    const {error}=await sb.rpc("add_custom_topic",{p_body:body});
+    if(error)throw error;
+    if(mounted.current)setDraft("");
+  },"Тема добавлена в рулетку");
+  const remove=()=>{const id=confirm?.id;if(!id)return;return change(async()=>{
+    const {error}=await sb.rpc("delete_custom_topic",{p_topic:id});
+    if(error)throw error;
+    if(mounted.current)setConfirm(null);
+  },"Тема удалена из рулетки");};
+  return <section className="game">
+    <Heading icon={<BookOpen/>} eyebrow="05 / CLUB LIBRARY" title="Библиотека"/>
+    <p className="muted">Общие авторские темы участников клуба. Новые темы сразу участвуют в рулетке.</p>
+    <form className="custom-topic-form" onSubmit={e=>{e.preventDefault();add();}}>
+      <label htmlFor="custom-topic">Добавить тему</label>
+      <textarea id="custom-topic" maxLength={1000} value={draft} onChange={e=>setDraft(e.target.value)} placeholder="О чём хотели бы поговорить?" disabled={saving} required/>
+      <button type="submit" className="primary full" disabled={saving||draft.trim().length<3}><Plus size={16}/> Добавить тему</button>
+    </form>
+    {error&&<div role="alert" className="game-error"><strong>{error}</strong><button className="secondary" disabled={saving} onClick={load}>Обновить</button></div>}
+    <div className="section-head custom-topics-heading"><h2>Добавленные темы</h2><span className="muted">{items.length}</span></div>
+    {loading?<p className="muted">Загрузка…</p>:!items.length?<div className="empty">Вы пока не добавили ни одной темы.</div>:items.map(item=><article key={item.id} className="custom-topic">
+      <div><p>{item.body}</p><small className="muted">Добавил: {item.author||"Участник"}</small></div>
+      <button type="button" className="iconbtn remove-topic" title="Удалить тему" aria-label="Удалить тему" disabled={saving} onClick={()=>setConfirm(item)}><Trash2 size={17}/></button>
+    </article>)}
+    {confirm&&<section className="mission-card end-confirm custom-delete" role="dialog" aria-label="Удалить тему">
+      <h3>Удалить эту тему?</h3><p>{confirm.body}</p><p>Она больше не будет выпадать в рулетке. История завершённых обсуждений сохранится.</p>
+      <div className="actions"><button className="secondary" disabled={saving} onClick={()=>setConfirm(null)}>Отмена</button><button className="primary" disabled={saving} onClick={remove}>Удалить</button></div>
+    </section>}
+  </section>;
 }
 function DiscussionResults({meetingId,autoOpen=false}){
   const [open,setOpen]=useState(autoOpen),[items,setItems]=useState(null),[error,setError]=useState("");
